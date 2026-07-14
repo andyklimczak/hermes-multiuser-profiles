@@ -174,6 +174,7 @@ class MultiuserProfilesProvider(MemoryProvider):
                         "source_message": {"type": "string"},
                         "approval_message_id": {"type": "string"},
                         "approval_channel_id": {"type": "string"},
+                        "approval_guild_id": {"type": "string"},
                         "force": {"type": "boolean", "default": False},
                     },
                     "required": [
@@ -244,6 +245,23 @@ class MultiuserProfilesProvider(MemoryProvider):
                 },
             },
             {
+                "name": "multiuser_profile_bind_approval_message",
+                "description": (
+                    "Bind a pending third-party memory approval to a sent Discord message "
+                    "so ✅ / ❌ reactions can approve/reject it."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pending_id": {"type": "string"},
+                        "approval_message_id": {"type": "string"},
+                        "approval_channel_id": {"type": "string"},
+                        "approval_guild_id": {"type": "string"},
+                    },
+                    "required": ["pending_id", "approval_message_id", "approval_channel_id"],
+                },
+            },
+            {
                 "name": "multiuser_profile_approve",
                 "description": "Approve a pending write. Only the target user or configured owners may approve.",
                 "parameters": {
@@ -269,6 +287,10 @@ class MultiuserProfilesProvider(MemoryProvider):
             },
         ]
 
+    def get_tools(self) -> list[dict[str, Any]]:
+        """Compatibility alias for Hermes builds that ask providers for tools."""
+        return self.get_tool_schemas()
+
     def handle_tool_call(self, tool_name: str, args: dict[str, Any], **kwargs: Any) -> str:
         try:
             if tool_name == "multiuser_profile_read":
@@ -283,6 +305,7 @@ class MultiuserProfilesProvider(MemoryProvider):
                     force=bool(args.get("force", False)),
                     approval_message_id=args.get("approval_message_id"),
                     approval_channel_id=args.get("approval_channel_id"),
+                    approval_guild_id=args.get("approval_guild_id"),
                 )
             elif tool_name == "multiuser_profile_replace":
                 result = self.replace_memory(
@@ -302,6 +325,13 @@ class MultiuserProfilesProvider(MemoryProvider):
             elif tool_name == "multiuser_profile_pending":
                 entity = Entity.from_dict(args) if {"namespace", "entity_type", "entity_id"} <= set(args) else None
                 result = {"success": True, "pending": self.list_pending(entity)}
+            elif tool_name == "multiuser_profile_bind_approval_message":
+                result = self.bind_approval_message(
+                    pending_id=str(args["pending_id"]),
+                    approval_message_id=str(args["approval_message_id"]),
+                    approval_channel_id=str(args["approval_channel_id"]),
+                    approval_guild_id=args.get("approval_guild_id"),
+                )
             elif tool_name == "multiuser_profile_approve":
                 result = self.approve_pending(str(args["pending_id"]), Entity.from_dict(args))
             elif tool_name == "multiuser_profile_reject":
@@ -372,6 +402,7 @@ class MultiuserProfilesProvider(MemoryProvider):
         force: bool = False,
         approval_message_id: Any = None,
         approval_channel_id: Any = None,
+        approval_guild_id: Any = None,
     ) -> dict[str, Any]:
         content = self._clean_content(content)
         if not content:
@@ -396,6 +427,7 @@ class MultiuserProfilesProvider(MemoryProvider):
                 source_message=source_message,
                 approval_message_id=approval_message_id,
                 approval_channel_id=approval_channel_id,
+                approval_guild_id=approval_guild_id,
             )
             return {
                 "success": True,
@@ -466,6 +498,77 @@ class MultiuserProfilesProvider(MemoryProvider):
             pending = [record for record in pending if record.get("target", {}) == entity.to_dict()]
         return sorted(pending, key=lambda record: record.get("created_at", ""))
 
+    def bind_approval_message(
+        self,
+        pending_id: str,
+        approval_message_id: str,
+        approval_channel_id: str,
+        approval_guild_id: Any = None,
+    ) -> dict[str, Any]:
+        pending_id = str(pending_id).strip()
+        approval_message_id = str(approval_message_id).strip()
+        approval_channel_id = str(approval_channel_id).strip()
+        approval_guild_id_value = str(approval_guild_id).strip() if approval_guild_id is not None else ""
+
+        if not pending_id:
+            return {"success": False, "error": "pending_id is required"}
+        if not approval_message_id:
+            return {"success": False, "error": "approval_message_id is required"}
+        if not approval_channel_id:
+            return {"success": False, "error": "approval_channel_id is required"}
+
+        record = self._pending_state().get(pending_id)
+        if not record:
+            return {"success": False, "error": f"Unknown pending id: {pending_id}"}
+        if record.get("state") != "pending":
+            return {"success": False, "error": f"Pending id {pending_id} is already {record.get('state')}"}
+
+        old_message_id = str(record.get("approval_message_id", ""))
+        old_channel_id = str(record.get("approval_channel_id", ""))
+        old_guild_id = str(record.get("approval_guild_id", ""))
+
+        same_message = (
+            old_message_id == approval_message_id
+            and old_channel_id == approval_channel_id
+            and (not approval_guild_id_value or old_guild_id == approval_guild_id_value)
+        )
+        if same_message:
+            return {
+                "success": True,
+                "pending_id": pending_id,
+                "status": "bound",
+                "approval_message_id": approval_message_id,
+                "approval_channel_id": approval_channel_id,
+            }
+
+        update = {
+            "id": pending_id,
+            "state": "pending",
+            "approval_message_id": approval_message_id,
+            "approval_channel_id": approval_channel_id,
+            "approval_guild_id": approval_guild_id_value,
+        }
+        self._append_pending(update)
+        self._append_event(
+            {
+                "event": "approval_message_bound",
+                "pending_id": pending_id,
+                "old_approval_message_id": old_message_id,
+                "old_approval_channel_id": old_channel_id,
+                "old_approval_guild_id": old_guild_id,
+                "approval_message_id": approval_message_id,
+                "approval_channel_id": approval_channel_id,
+                "approval_guild_id": approval_guild_id_value,
+            }
+        )
+        return {
+            "success": True,
+            "pending_id": pending_id,
+            "status": "bound",
+            "approval_message_id": approval_message_id,
+            "approval_channel_id": approval_channel_id,
+        }
+
     def approve_pending(self, pending_id: str, approver: Entity) -> dict[str, Any]:
         record = self._require_pending(pending_id)
         target = Entity.from_parts(**record["target"])
@@ -520,6 +623,7 @@ class MultiuserProfilesProvider(MemoryProvider):
         user_id = str(event.get("user_id", ""))
         message_id = str(event.get("message_id", ""))
         channel_id = str(event.get("channel_id", ""))
+        guild_id = str(event.get("guild_id", ""))
         emoji = self._emoji_name(event.get("emoji"))
         if not user_id or not message_id or not emoji:
             return {"success": False, "error": "user_id, message_id, and emoji are required"}
@@ -530,6 +634,9 @@ class MultiuserProfilesProvider(MemoryProvider):
                 continue
             expected_channel = str(record.get("approval_channel_id", ""))
             if expected_channel and expected_channel != channel_id:
+                continue
+            expected_guild = str(record.get("approval_guild_id", ""))
+            if expected_guild and guild_id and expected_guild != guild_id:
                 continue
             matching.append(record)
         if not matching:
@@ -682,6 +789,7 @@ class MultiuserProfilesProvider(MemoryProvider):
         source_message: str,
         approval_message_id: Any = None,
         approval_channel_id: Any = None,
+        approval_guild_id: Any = None,
     ) -> dict[str, Any]:
         record = {
             "id": uuid.uuid4().hex,
@@ -694,6 +802,7 @@ class MultiuserProfilesProvider(MemoryProvider):
             "approval_policy": "target_or_owner",
             "approval_message_id": str(approval_message_id or ""),
             "approval_channel_id": str(approval_channel_id or ""),
+            "approval_guild_id": str(approval_guild_id or ""),
         }
         self._append_pending(record)
         self._append_event({"event": "pending_created", **record})
@@ -770,4 +879,3 @@ class MultiuserProfilesProvider(MemoryProvider):
 def register(ctx: Any) -> None:
     """Entry point called by Hermes' memory plugin discovery system."""
     ctx.register_memory_provider(MultiuserProfilesProvider())
-

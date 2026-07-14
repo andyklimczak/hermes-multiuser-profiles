@@ -107,6 +107,182 @@ def test_discord_reaction_approves_only_matching_target(tmp_path):
     assert "- Bob likes donuts." in instance.read_profile(bob)["profile"]
 
 
+def test_pending_without_bound_message_does_not_reaction_approve(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+
+    result = instance.handle_reaction_event(
+        {"user_id": "2", "message_id": "m1", "channel_id": "c1", "emoji": {"name": "✅"}}
+    )
+
+    assert result["success"] is False
+    assert "No pending approval matched" in result["error"]
+    assert "Bob likes donuts." not in instance.read_profile(bob)["profile"]
+
+
+def test_bind_approval_message_allows_target_reaction_approval(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+
+    bound = instance.bind_approval_message(pending_id, "m1", "c1", "g1")
+    approved = instance.handle_reaction_event(
+        {"user_id": "2", "message_id": "m1", "channel_id": "c1", "guild_id": "g1", "emoji": {"name": "✅"}}
+    )
+
+    assert bound == {
+        "success": True,
+        "pending_id": pending_id,
+        "status": "bound",
+        "approval_message_id": "m1",
+        "approval_channel_id": "c1",
+    }
+    assert approved["success"] is True
+    assert approved["status"] == "approved"
+    assert "- Bob likes donuts." in instance.read_profile(bob)["profile"]
+
+
+def test_bound_approval_message_allows_target_reaction_rejection(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+
+    instance.bind_approval_message(pending_id, "m1", "c1")
+    rejected = instance.handle_reaction_event(
+        {"user_id": "2", "message_id": "m1", "channel_id": "c1", "emoji": {"name": "❌"}}
+    )
+
+    assert rejected["success"] is True
+    assert rejected["status"] == "rejected"
+    assert "Bob likes donuts." not in instance.read_profile(bob)["profile"]
+    assert instance.list_pending() == []
+
+
+def test_bind_approval_message_is_idempotent_for_same_message(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+
+    first = instance.bind_approval_message(pending_id, "m1", "c1", "g1")
+    second = instance.bind_approval_message(pending_id, "m1", "c1", "g1")
+
+    assert first["success"] is True
+    assert second == first
+    events = (tmp_path / "multiuser-profiles" / "events.jsonl").read_text()
+    assert events.count('"approval_message_bound"') == 1
+
+
+def test_bind_approval_message_missing_pending_returns_false(tmp_path):
+    _module, instance = provider(tmp_path)
+
+    result = instance.bind_approval_message("missing", "m1", "c1")
+
+    assert result["success"] is False
+    assert "Unknown pending id" in result["error"]
+
+
+def test_bind_approval_message_after_approval_returns_false(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+    instance.approve_pending(pending_id, bob)
+
+    bound = instance.bind_approval_message(pending_id, "m1", "c1")
+
+    assert bound["success"] is False
+    assert "already approved" in bound["error"]
+
+
+def test_rebinding_pending_record_logs_old_new_ids_and_new_message_approves(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+
+    instance.bind_approval_message(pending_id, "old-m", "old-c", "old-g")
+    rebound = instance.bind_approval_message(pending_id, "new-m", "new-c", "new-g")
+    old_reaction = instance.handle_reaction_event(
+        {"user_id": "2", "message_id": "old-m", "channel_id": "old-c", "guild_id": "old-g", "emoji": {"name": "✅"}}
+    )
+    new_reaction = instance.handle_reaction_event(
+        {"user_id": "2", "message_id": "new-m", "channel_id": "new-c", "guild_id": "new-g", "emoji": {"name": "✅"}}
+    )
+
+    assert rebound["success"] is True
+    assert old_reaction["success"] is False
+    assert new_reaction["success"] is True
+    assert "- Bob likes donuts." in instance.read_profile(bob)["profile"]
+
+    events = (tmp_path / "multiuser-profiles" / "events.jsonl").read_text()
+    assert '"old_approval_message_id": "old-m"' in events
+    assert '"approval_message_id": "new-m"' in events
+
+
+def test_rebinding_without_guild_clears_old_guild_id(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+
+    instance.bind_approval_message(pending_id, "old-m", "old-c", "old-g")
+    instance.bind_approval_message(pending_id, "new-m", "new-c")
+    approved = instance.handle_reaction_event(
+        {"user_id": "2", "message_id": "new-m", "channel_id": "new-c", "guild_id": "new-g", "emoji": {"name": "✅"}}
+    )
+
+    assert approved["success"] is True
+    assert "- Bob likes donuts." in instance.read_profile(bob)["profile"]
+
+
+def test_bind_approval_message_tool_call_returns_compact_json(tmp_path):
+    module, instance = provider(tmp_path)
+    andy = module.Entity.from_parts("discord", "user", "1")
+    bob = module.Entity.from_parts("discord", "user", "2")
+    result = instance.add_memory(actor=andy, target=bob, content="Bob likes donuts.")
+    pending_id = result["pending"]["id"]
+
+    raw = instance.handle_tool_call(
+        "multiuser_profile_bind_approval_message",
+        {
+            "pending_id": pending_id,
+            "approval_message_id": "m1",
+            "approval_channel_id": "c1",
+            "approval_guild_id": "g1",
+        },
+    )
+
+    assert json.loads(raw) == {
+        "success": True,
+        "pending_id": pending_id,
+        "status": "bound",
+        "approval_message_id": "m1",
+        "approval_channel_id": "c1",
+    }
+
+
+def test_bind_approval_message_tool_is_advertised(tmp_path):
+    _module, instance = provider(tmp_path)
+
+    schemas = {schema["name"]: schema for schema in instance.get_tools()}
+
+    assert "multiuser_profile_bind_approval_message" in schemas
+    schema = schemas["multiuser_profile_bind_approval_message"]
+    assert "sent Discord message" in schema["description"]
+    assert schema["parameters"]["required"] == ["pending_id", "approval_message_id", "approval_channel_id"]
+
+
 def test_rejects_path_traversal_entity_ids(tmp_path):
     module, _instance = provider(tmp_path)
 

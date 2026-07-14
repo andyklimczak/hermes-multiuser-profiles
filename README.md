@@ -149,9 +149,34 @@ Hermes should stage a pending write and can ask:
 @Bob should I remember that you like donuts? ✅ / ❌
 ```
 
-The provider includes `handle_reaction_event(event)` for Discord
-`MESSAGE_REACTION_ADD` payloads. It verifies the reacting `user_id` against the
-target profile before applying the write.
+The normal Discord approval flow is:
+
+1. Hermes calls `multiuser_profile_add`, which creates a pending third-party
+   memory write.
+2. The bot sends an approval prompt mentioning the target user.
+3. After Discord returns the sent `message_id` and `channel_id`, the gateway
+   calls `multiuser_profile_bind_approval_message`.
+4. The gateway adds ✅ / ❌ reactions to the approval prompt.
+5. The target user's reaction triggers `handle_reaction_event(event)`.
+6. The provider verifies the reacting `user_id` before approving or rejecting
+   the pending write.
+
+The provider cannot know the outbound Discord message ID before the gateway
+sends the approval prompt, so binding must happen after send.
+
+The binding tool accepts:
+
+```json
+{
+  "pending_id": "...",
+  "approval_message_id": "456",
+  "approval_channel_id": "789",
+  "approval_guild_id": "999"
+}
+```
+
+`approval_guild_id` is optional. Reaction matching is primarily based on
+`approval_message_id` and `approval_channel_id`.
 
 If Hermes does not currently forward reaction events to memory providers, use
 the CLI approval flow first or add a small gateway hook that calls
