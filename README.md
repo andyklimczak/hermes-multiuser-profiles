@@ -11,6 +11,12 @@ Personal memory for a Hermes agent that talks to more than one person. Each part
 
 The model handles contextual learning during conversations, not passive monitoring or a second background LLM. A narrow local fast path recognizes a few standalone first-person favorites and fan statements when an authenticated native message is available. It does not promise perfect capture or classification. Keep sensitive details out of profiles.
 
+## Remembering how to reply
+
+The assistant can learn whether someone likes bullet points, one-liners, worked examples, step-by-step help or a little dry wit. It learns **reply preferences**, not personality labels. “I prefer bullet points” can set a default right away. “Give me bullets for this one” only changes that answer. A pattern of friendly sarcasm can invite a deadpan comeback when the mood fits, not when someone needs serious help.
+
+For inferred defaults, the conversation model must flag the same cue on three distinct messages in 30 days. A different cue for the same category restarts the count. Inferred defaults lapse after 90 days without reinforcement. They never override a stated default. Preferences apply to the speaker alone. Ask “what reply style do you remember for me?” or “forget my humor preference” to inspect or clear them. No second model or history scan is involved.
+
 ## Install
 
 For a POSIX Hermes installation with current per-turn author and bound gateway context support (target: Hermes 1.1.2):

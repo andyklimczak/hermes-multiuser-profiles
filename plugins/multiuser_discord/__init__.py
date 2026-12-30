@@ -44,12 +44,12 @@ def register(ctx):
     # gateway a fresh provider namespace without restarting unrelated profiles.
     package = (home / "plugins/multiuser-profiles").resolve()
     if (
-        getattr(core, "VERSION", None) != "0.2.0"
+        getattr(core, "VERSION", None) != "0.2.1"
         or Path(core.__file__).resolve().parent != package
         or home not in package.parents
     ):
         raise RuntimeError(
-            "Install matching profile-local multiuser-profiles 0.2.0 first."
+            "Install matching profile-local multiuser-profiles 0.2.1 first."
         )
     bridge = DiscordConsent(home, core)
     ctx.register_platform_handler("discord", bridge.connect)

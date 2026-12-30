@@ -14,9 +14,15 @@ Recall ranks whole entries by query overlap, preference and correction cues, and
 
 ## Changes and retention
 
-The `multiuser_profile_` tools are `read` (six notes per page), `add`, `replace`, `remove`, and `capture`. They never take an actor or owner. Edits require the exact entry ID. Single-line notes are limited to 300 characters; normalized duplicates are unchanged. POSIX file locks serialize writers; Markdown files use atomic replacement. A new audit entry records metadata rather than raw personal text.
+The `multiuser_profile_` tools are `read` (six notes per page), `add`, `replace`, `remove`, `style`, and `capture`. They never take an actor or owner. Edits require the exact entry ID. Single-line notes are limited to 300 characters; normalized duplicates are unchanged. POSIX file locks serialize writers; Markdown files use atomic replacement. A new audit entry records metadata rather than raw personal text.
 
 `events.jsonl` and `pending.jsonl` are append-only. `pendingHours` defaults to 168. Expiry is computed at read time; old suggestions, historical audit text, backups and transcripts are **not** erased when a profile entry is forgotten. Set a separate operator retention policy. `hermes multiuser-profiles pending` and `hermes multiuser-profiles profile <platform>/user/<id>` are private local administration commands. Never publish their output.
+
+## Reply styles (0.2.1)
+
+`multiuser_profile_style` accepts only a `basis` and a `choice`. For `stated` (a general preference or correction) or `observed` (a cue in the current turn), pick one fixed response style. For `forget`, pick `format`, `detail`, `humor` or `all`. Personal reads include active reply defaults and whether they are stated or observed. Style changes use the same actor, opt-out, and lock as personal notes. Forgetting is allowed while paused. Plain Markdown notes are separate; correct older free-text preferences by entry ID if needed.
+
+`<id>.style.json` sits beside the personal Markdown file. It stores category choices, expiration times, and at most three timestamped message fingerprints per category for deduplication, not quotes or arbitrary model-written labels. Three matching observations in 30 days activate a soft default for 90 days, renewable by consistent feedback. Differing observations cannot replace an explicit preference. Expiry suppresses recall; it is not a timed deletion job. Active defaults rank before topical facts and never enter the reviewed public feed. Observation relies on the conversation model spotting a cue and a trusted message identity. A small local matcher also recognizes simple first-person preferences in native messages.
 
 ## Adding an adapter
 
