@@ -17,6 +17,16 @@ The assistant can learn whether someone likes bullet points, one-liners, worked 
 
 For inferred defaults, the conversation model must flag the same cue on three distinct messages in 30 days. A different cue for the same category restarts the count. Inferred defaults lapse after 90 days without reinforcement. They never override a stated default. Preferences apply to the speaker alone. Ask “what reply style do you remember for me?” or “forget my humor preference” to inspect or clear them. No second model or history scan is involved.
 
+## Remembering what happened (0.3)
+
+- **Events and unfinished stories.** “I finally got out of Silver” is a moment, not a permanent rank. “I’m building a PC this weekend” can become a single natural follow-up when the subject comes up again. No timer, DM or unsolicited post.
+- **Rapport.** The same dry wit can come from someone who enjoys debate or someone who wants encouragement. A joke is not permission to tease them.
+- **Room lore.** A harmless shared phrase can become a callback once it occurs in three distinct messages from at least two speakers in that room. An operator can curate broader server traditions separately. Private stories never become shared lore automatically.
+- **The assistant’s own track record.** A prediction, opinion, playful wager or piece of advice can be linked to a later reported result. Only wording present in a completed answer can be filed as the assistant's own. A bad prediction stays a bad prediction.
+- **Knowing when to stop.** Reusing a story starts a cooldown. Clear feedback can reinforce a callback or put it away. Ask the assistant to drop a joke, forget a particular event or pause learning.
+
+This starts with new conversations, not a scan of old logs. Most selection and feedback are model-driven; a few clear milestones and repetitions of nominated phrases are also recognized locally. See [the storage and privacy contract](plugins/memory/multiuser-profiles/README.md) for exact limits and how to disable these features.
+
 ## Install
 
 For a POSIX Hermes installation with current per-turn author and bound gateway context support (target: Hermes 1.1.2):

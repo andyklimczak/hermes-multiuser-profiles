@@ -45,6 +45,8 @@ def _handle(args: Any) -> None:
                 "provider": provider.name,
                 "version": module.VERSION,
                 "available": provider.is_available(),
+                "conversation_memory": bool(provider._config.get("conversationMemory")),
+                "tools": [item["name"] for item in provider.get_tool_schemas()],
                 "root": str(provider._root),
                 "pending": len(provider.list_pending()),
             }

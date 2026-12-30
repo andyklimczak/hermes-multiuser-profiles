@@ -1,4 +1,4 @@
-# Provider contract (0.2)
+# Provider contract (0.3)
 
 `initialize` binds the profile and session. `on_turn_start` clears previous state and correlates the author with the live gateway actor. The provider checks the bound actor and route again for tool calls. `prefetch` uses the verified snapshot because Hermes may run it on another thread. No fallback to a display name, raw mention, process-wide identity or the session opener. Use one agent instance per session; keep conversations isolated for users that should not share history.
 
@@ -14,7 +14,7 @@ Recall ranks whole entries by query overlap, preference and correction cues, and
 
 ## Changes and retention
 
-The `multiuser_profile_` tools are `read` (six notes per page), `add`, `replace`, `remove`, `style`, and `capture`. They never take an actor or owner. Edits require the exact entry ID. Single-line notes are limited to 300 characters; normalized duplicates are unchanged. POSIX file locks serialize writers; Markdown files use atomic replacement. A new audit entry records metadata rather than raw personal text.
+The `multiuser_profile_` tools are `read` (six notes per page), `add`, `replace`, `remove`, `style`, `story`, and `capture`. They never take an actor or owner. Edits require the exact entry ID. Single-line notes are limited to 300 characters; normalized duplicates are unchanged. POSIX file locks serialize writers; Markdown files use atomic replacement. A new audit entry records metadata rather than raw personal text.
 
 `events.jsonl` and `pending.jsonl` are append-only. `pendingHours` defaults to 168. Expiry is computed at read time; old suggestions, historical audit text, backups and transcripts are **not** erased when a profile entry is forgotten. Set a separate operator retention policy. `hermes multiuser-profiles pending` and `hermes multiuser-profiles profile <platform>/user/<id>` are private local administration commands. Never publish their output.
 
@@ -23,6 +23,18 @@ The `multiuser_profile_` tools are `read` (six notes per page), `add`, `replace`
 `multiuser_profile_style` accepts only a `basis` and a `choice`. For `stated` (a general preference or correction) or `observed` (a cue in the current turn), pick one fixed response style. For `forget`, pick `format`, `detail`, `humor` or `all`. Personal reads include active reply defaults and whether they are stated or observed. Style changes use the same actor, opt-out, and lock as personal notes. Forgetting is allowed while paused. Plain Markdown notes are separate; correct older free-text preferences by entry ID if needed.
 
 `<id>.style.json` sits beside the personal Markdown file. It stores category choices, expiration times, and at most three timestamped message fingerprints per category for deduplication, not quotes or arbitrary model-written labels. Three matching observations in 30 days activate a soft default for 90 days, renewable by consistent feedback. Differing observations cannot replace an explicit preference. Expiry suppresses recall; it is not a timed deletion job. Active defaults rank before topical facts and never enter the reviewed public feed. Observation relies on the conversation model spotting a cue and a trusted message identity. A small local matcher also recognizes simple first-person preferences in native messages.
+
+## Conversation memory (0.3)
+
+The optional `multiuser_profile_story` tool is enabled by default. Set `conversationMemory` to `false` in the provider's `config.json` and reload to turn off story tools, recall and capture. It requires a verified current turn. For source excerpts, the native message must expose matching `id`, `author.id` and `content`; forwarded content, quotes and hydrated history are not alternative sources. Never pass identities from generated text. A narrow native matcher recognizes a few unambiguous gaming milestones and PC builds. Other selections depend on model judgment. Text filters are guardrails, not a guarantee of correct classification.
+
+- `episode` lasts 90 days. `revisit` can refresh a story when the speaker returns to it. `open` lasts 30 days, with a 1–21 day minimum wait (default 2). A relevant later conversation can trigger one optional question. `outcome` closes the loop and keeps the speaker-reported result with the original, not as independently verified truth. No scheduled delivery occurs.
+- `opinion`, `prediction`, `wager` (120 days) and `advice` (90 days) stage one short assistant sentence per turn in memory. Only an exact sentence or line in the completed reply on `sync_turn` commits it. No actual bets or transactions. A completed response is not a transport receipt.
+- `lore` nominates an impersonal 6–64 character phrase. Repetitions use distinct native message fingerprints from the last 12 matches, at least 3 messages and 2 people. Unconfirmed nominations expire after 30 days of inactivity; active phrases last 180 days after a match. Only shared conversations with a scope ID qualify. Threads, channels, DMs and different servers are isolated. Use reviewed `shared/<platform>/group/<scope-id>.md` bullets for wider lore; there is no automatic redistribution across audiences.
+- `use` reserves a relevant callback, at most one per turn, with a 14-day personal or 21-day room cooldown. The reservation counts even if the final answer changes. `landed` and `missed` take feedback from the same speaker for 48 hours. A miss rests the bit for 90 days for that speaker. `retire` suppresses personal recall or mutes a shared phrase for the member for a year. `list` pages six records at a time. `forget` removes a personal record or withdraws the member’s contribution and mutes that room phrase for them. It cannot erase someone else’s story.
+- `style` also supports `rapport` and `teasing`. Observed cues may indicate enjoyment of friendly debate, directness, encouragement or absurd humor. `light_teasing` requires an explicit, standalone native statement; `no_teasing` is a separate boundary.
+
+Storage: `stories/<route-digest>/<speaker-digest>.json` and `lore.json`. These contain selected short excerpts, dates and pseudonymous identifiers, **not** encrypted data. The route covers platform, server/workspace, channel and thread. Each file retains at most 48 records; expired items stop being recalled and are compacted on subsequent writes. Up to two relevant story hints compete within the normal context budget. Pausing capture also suppresses automatic story recall, but owners may inspect or remove their own records. Personal Markdown notes, style settings, transcripts and backups have separate retention. No credentials, extra network calls, new service, cron job or history import are required.
 
 ## Adding an adapter
 
