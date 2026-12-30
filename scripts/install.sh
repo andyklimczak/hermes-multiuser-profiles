@@ -16,7 +16,8 @@ for name in $names; do
     fi
 done
 mkdir -p "$plugins"
-backup=$(mktemp -d "$plugins/.multiuser-backup.XXXXXXXX")
+# Hermes scans nested plugin directories, including hidden backups.
+backup=$(mktemp -d "$(dirname -- "$plugins")/.multiuser-backup.XXXXXXXX")
 for name in $names; do
     src="$repo/plugins/$name"
     if [ "$name" = multiuser-profiles ]; then src="$repo/plugins/memory/$name"; fi
