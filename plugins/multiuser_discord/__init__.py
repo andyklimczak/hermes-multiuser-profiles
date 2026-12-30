@@ -40,9 +40,13 @@ def register(ctx):
 
     home = Path(get_hermes_home()).resolve()
     core = import_provider_module("multiuser-profiles")
+    # A profile-local versioned install can use a symlink, giving the long-running
+    # gateway a fresh provider namespace without restarting unrelated profiles.
+    package = (home / "plugins/multiuser-profiles").resolve()
     if (
         getattr(core, "VERSION", None) != "0.2.0"
-        or Path(core.__file__).resolve().parent != home / "plugins/multiuser-profiles"
+        or Path(core.__file__).resolve().parent != package
+        or home not in package.parents
     ):
         raise RuntimeError(
             "Install matching profile-local multiuser-profiles 0.2.0 first."
