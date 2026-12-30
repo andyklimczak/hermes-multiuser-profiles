@@ -1,211 +1,51 @@
 # Hermes Multiuser Profiles
 
-`multiuser-profiles` stores `USER.md`-like files for multiple users in
-multi-user Hermes environments, such as a shared Discord server. Each user gets
-their own local profile file, with auditable writes scoped to the right person.
+Personal memory for a Hermes agent that talks to more than one person. Each participant gets a local Markdown profile, keyed by platform and stable user ID. A conversation is not a shared address book.
 
-It is designed for small shared spaces such as a Discord server with friends,
-where Hermes needs to remember different preferences, corrections, and context
-for different people.
+## How it feels
 
-- Local Markdown profiles
-- Generic namespaced entities for Discord, Slack, CLI, or future platforms.
-- JSONL audit logs for every profile mutation.
-- Self-profile writes can happen directly.
-- Third-party claims are staged for approval.
+- “I’m a Mets fan.” The assistant can remember that without a separate request, consent prompt or announcement.
+- “Actually I prefer shorter answers.” It can update the existing preference. “Forget that” removes the selected note from future recall.
+- “Stop remembering things about me.” The assistant can pause new learning. Ask to resume later.
+- “Remember that @Sam likes hiking.” This is about **someone else**. With an approval adapter, Sam can choose whether to keep it. Otherwise the assistant should not save it. A mention alone never grants access to Sam’s personal notes.
 
-At runtime, the provider resolves the current speaker, mentioned users, and
-shared channel or guild context into scoped profile files. Hermes can then read
-those profiles, update the speaker's own profile from explicit statements, and
-stage cross-user claims until the target user or an owner approves them.
-
-The result is a transparent multi-user profile layer for Hermes: readable files,
-bounded prompt context, and a durable audit trail.
-
-## Repository Layout
-
-```text
-plugins/memory/multiuser-profiles/
-  __init__.py      # Hermes MemoryProvider implementation
-  cli.py           # hermes multiuser-profiles ... commands
-  plugin.yaml      # Hermes plugin metadata
-  README.md        # Provider-specific docs
-scripts/install.sh # Copies provider into a Hermes plugin directory
-tests/             # Standalone provider tests
-```
+The model handles contextual learning during conversations, not passive monitoring or a second background LLM. A narrow local fast path recognizes a few standalone first-person favorites and fan statements when an authenticated native message is available. It does not promise perfect capture or classification. Keep sensitive details out of profiles.
 
 ## Install
 
-From a clone of this repo:
+For a POSIX Hermes installation with current per-turn author and bound gateway context support (target: Hermes 1.1.2):
 
-```bash
-./scripts/install.sh
+```sh
+# Set HERMES_HOME to the desired profile before installing.
+export HERMES_HOME="$HOME/.hermes/profiles/my-agent"
+./scripts/install.sh              # provider only
+# OR, from a fresh checkout/install:
+./scripts/install.sh --discord    # also install the optional consent adapter
 ```
 
-By default this installs to:
+Use `FORCE=1` to replace installed code after reviewing changes. The installer moves the previous code into a private backup and never replaces profiles. `HERMES_PLUGINS_DIR` overrides the install destination for manual packaging. User plugins belong directly under `$HERMES_HOME/plugins`, not the bundled `plugins/memory` tree.
 
-```text
-~/.hermes/plugins/memory/multiuser-profiles/
-```
-
-To install somewhere else:
-
-```bash
-HERMES_PLUGINS_DIR=/path/to/.hermes/plugins ./scripts/install.sh
-```
-
-If the provider is already installed, replace it explicitly:
-
-```bash
-FORCE=1 ./scripts/install.sh
-```
-
-Then select the provider:
-
-```bash
-hermes memory setup
-```
-
-Or configure it manually:
+Merge these keys into the profile's `config.yaml` without replacing other grants:
 
 ```yaml
 memory:
   provider: multiuser-profiles
+  memory_enabled: false
+  user_profile_enabled: false
 ```
 
-## Storage
+Enable `multiuser-profiles` in the profile’s plugin allowlist and include `memory` in the desired platform toolset. Keep global shared stores off for a public assistant. Reload the target profile and start a fresh agent without deleting transcripts. Inspect `hermes memory status` and `hermes multiuser-profiles status` under that same home.
 
-The provider writes under the active Hermes profile home:
+## Platforms
 
-```text
-$HERMES_HOME/multiuser-profiles/
-  profiles/{namespace}/{entity_type}/{entity_id}.md
-  events.jsonl
-  pending.jsonl
-  aliases.json
-  config.json
-```
+The provider uses Hermes’s verified current speaker, session and platform. Ports must supply these through gateway context, not prompt text or model arguments. Unidentified turns, bot authors and background agents do not get personal memory. The provider alone has no network or chat-platform SDK dependency. Stable identifiers must fit the supported entity format; see [storage and lifecycle](plugins/memory/multiuser-profiles/README.md). Other transports are not certified automatically.
 
-Entity keys are:
+### Optional Discord adapter
 
-```text
-namespace/entity_type/entity_id
-```
+Enable `multiuser_discord` under `plugins.enabled` and the `discord` platform toolset in addition to the provider. This adds only `multiuser_profile_suggest` and a native reaction listener. It requires an in-process Discord adapter, guild reaction events, message access and permission to post and react. No Hermes core patches or second bot token.
 
-Examples:
+Only an explicit, direct request with a tagged human and short verbatim fact qualifies. The bot sends the consent prompt in the originating channel with only the subject mention enabled. Only that member’s ✅ or ❌ on that exact message in the same channel and server counts. Suggestions expire after seven days by default. Approval saves a **personal** fact, not permission to publish it. No cross-person approval actions are exposed to the model. Self-disclosures never go through this flow.
 
-```text
-discord/user/123456789012345678
-discord/guild/987654321098765432
-discord/channel/555555555555555555
-```
+## Upgrading from 0.1
 
-Profiles are Markdown files with a managed section that the provider updates.
-You can still inspect and edit them directly when needed. Mutation history is
-kept separately in `events.jsonl`, and pending third-party writes are tracked in
-`pending.jsonl`.
-
-## Memory Model
-
-Users can update their own profile naturally:
-
-```text
-Bob: remember that I like short answers
-Bob: actually I use Fedora now
-Bob: forget that I like donuts
-```
-
-Claims about another user are staged instead of written immediately:
-
-```text
-Andy: remember Bob likes donuts
-```
-
-That creates a pending write for Bob. Bob, or a configured owner, can approve or
-reject it. This prevents jokes, guesses, and casual third-party claims from
-silently becoming someone else's durable profile.
-
-## Supported Adapters
-
-### Discord
-
-Current support:
-
-- User, guild, channel/thread, and mention-based context resolution.
-- Reaction-based approval when Hermes forwards `MESSAGE_REACTION_ADD` events to
-  the provider.
-
-#### Reaction Approval
-
-For a third-party claim:
-
-```text
-Andy: remember Bob likes donuts
-```
-
-Hermes should stage a pending write and can ask:
-
-```text
-@Bob should I remember that you like donuts? ✅ / ❌
-```
-
-The normal Discord approval flow is:
-
-1. Hermes calls `multiuser_profile_add`, which creates a pending third-party
-   memory write.
-2. The bot sends an approval prompt mentioning the target user.
-3. After Discord returns the sent `message_id` and `channel_id`, the gateway
-   calls `multiuser_profile_bind_approval_message`.
-4. The gateway adds ✅ / ❌ reactions to the approval prompt.
-5. The target user's reaction triggers `handle_reaction_event(event)`.
-6. The provider verifies the reacting `user_id` before approving or rejecting
-   the pending write.
-
-The provider cannot know the outbound Discord message ID before the gateway
-sends the approval prompt, so binding must happen after send.
-
-The binding tool accepts:
-
-```json
-{
-  "pending_id": "...",
-  "approval_message_id": "456",
-  "approval_channel_id": "789",
-  "approval_guild_id": "999"
-}
-```
-
-`approval_guild_id` is optional. Reaction matching is primarily based on
-`approval_message_id` and `approval_channel_id`.
-
-If Hermes does not currently forward reaction events to memory providers, use
-the CLI approval flow first or add a small gateway hook that calls
-`handle_reaction_event`.
-
-### Other Adapters
-
-Other Hermes gateway platforms can be added by mapping their runtime IDs into
-the same `namespace/entity_type/entity_id` format.
-
-## Owner CLI
-
-When the provider is active, Hermes can expose:
-
-```bash
-hermes multiuser-profiles status
-hermes multiuser-profiles pending
-hermes multiuser-profiles approve <id> --approver discord/user/<snowflake>
-hermes multiuser-profiles reject <id> --approver discord/user/<snowflake>
-hermes multiuser-profiles profile discord/user/<snowflake>
-```
-
-## Development
-
-Run tests:
-
-```bash
-pytest -q
-```
-
-The tests run without a Hermes checkout by loading the provider directly from
-`plugins/memory/multiuser-profiles/__init__.py`.
+Back up the active home. Check `config.json` for an old absolute `root`; move the data under the correct profile and use `null` for the default. No bulk rewrite is required. Earlier unverified approval links are not actionable; do not automatically resubmit them. Old CLI impersonation flags and model-supplied actors, raw reads, substring edits and approval tools are intentionally retired. Remove obsolete tool instructions. The old repository fixtures describe the previous API, not a compatibility guarantee.

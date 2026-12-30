@@ -1,135 +1,23 @@
-# multiuser-profiles
+# Provider contract (0.2)
 
-`multiuser-profiles` stores `USER.md`-like files for multiple users in
-multi-user Hermes environments, such as a shared Discord server. Each user gets
-their own local profile file, with append-only JSONL logs for audit and
-rollback.
-
-Use it when a Hermes profile talks to more than one person and needs separate
-local profile memory for each participant. The provider resolves namespaced
-entities such as `discord/user/<snowflake>` or `discord/channel/<id>`, injects
-bounded profile context, and applies safe mutation rules so users control their
-own durable profile.
-
-## Setup
-
-Place this directory at:
-
-```text
-plugins/memory/multiuser-profiles/
-```
-
-Then select it like any Hermes memory provider:
-
-```bash
-hermes memory setup
-```
-
-Or configure it directly:
-
-```yaml
-memory:
-  provider: multiuser-profiles
-```
+`initialize` binds the profile and session. `on_turn_start` clears previous state and correlates the author with the live gateway actor. The provider checks the bound actor and route again for tool calls. `prefetch` uses the verified snapshot because Hermes may run it on another thread. No fallback to a display name, raw mention, process-wide identity or the session opener. Use one agent instance per session; keep conversations isolated for users that should not share history.
 
 ## Storage
 
-By default data lives under the active Hermes profile:
+All paths below are inside `$HERMES_HOME/multiuser-profiles`. Keep the home private. Use safe alphanumeric IDs (also `_`, `-`, `.`, `:`, `@`, `!`; no `..`; 128 characters maximum). A user key is platform-wide within this home. Use separate homes for independent communities.
 
-```text
-$HERMES_HOME/multiuser-profiles/
-  profiles/{namespace}/{entity_type}/{entity_id}.md
-  events.jsonl
-  pending.jsonl
-  aliases.json
-  config.json
-```
+- **Personal:** `profiles/<platform>/user/<id>.md`. Only the authenticated speaker gets personal recall. Preserve managed section markers and keep each note on its own bullet. Legacy bullets get deterministic IDs without changing their text. Edits carry the ID forward in a separate HTML comment. A `.paused` sibling disables new captures but not recall or removal.
+- **Public:** optional `reviewedFacts` in `config.json`, a map from platform to a JSON file path relative to `$HERMES_HOME`. Format: `{"approved":{"123":[{"source_sha256":"<hex digest of exact UTF-8 bullet body>","fact":"Enjoys hiking."}]}}`. Only reviewed facts still matching a current source can accompany a native mention. Limit via `maxMentionedUsers`. Publication is an operator decision, not a tool for chat participants.
+- **Shared:** operator-curated `shared/<platform>/group/<scope-id>.md` or `shared/<platform>/channel/<channel-or-thread-id>.md`. Use `- ` bullets. Never maps private entries or legacy group files into shared notes automatically.
 
-The provider always uses the `hermes_home` value passed by Hermes so profiles
-remain profile-scoped.
+Recall ranks whole entries by query overlap, preference and correction cues, and recency within the `maxInjectedChars` budget. It does not rewrite or summarize source files. Existing transcripts are not retroactively redacted. The configured inference service receives selected context; do not treat it as encrypted or guarantee that a generated answer will keep it private.
 
-Profiles are Markdown files with a managed section that the provider updates.
-The append-only `events.jsonl` file records every mutation, and `pending.jsonl`
-tracks third-party claims waiting for approval.
+## Changes and retention
 
-## Write Rules
+The `multiuser_profile_` tools are `read` (six notes per page), `add`, `replace`, `remove`, and `capture`. They never take an actor or owner. Edits require the exact entry ID. Single-line notes are limited to 300 characters; normalized duplicates are unchanged. POSIX file locks serialize writers; Markdown files use atomic replacement. A new audit entry records metadata rather than raw personal text.
 
-- Users can directly write to their own profile.
-- Owner IDs configured in `config.json` may force writes to any profile.
-- Third-party claims are staged as pending approvals.
-- Pending approvals can be resolved by the target user or an owner.
-- Every mutation is appended to `events.jsonl`.
+`events.jsonl` and `pending.jsonl` are append-only. `pendingHours` defaults to 168. Expiry is computed at read time; old suggestions, historical audit text, backups and transcripts are **not** erased when a profile entry is forgotten. Set a separate operator retention policy. `hermes multiuser-profiles pending` and `hermes multiuser-profiles profile <platform>/user/<id>` are private local administration commands. Never publish their output.
 
-## Supported Adapters
+## Adding an adapter
 
-### Discord
-
-Current support:
-
-- User, guild, channel/thread, and mention-based context resolution.
-- Reaction-based approval when Hermes forwards `MESSAGE_REACTION_ADD` events to
-  the provider.
-
-#### Reaction Approval
-
-The normal Discord approval flow is:
-
-1. Hermes calls `multiuser_profile_add`, which creates a pending third-party
-   memory write.
-2. The bot sends an approval prompt mentioning the target user.
-3. After Discord returns the sent `message_id` and `channel_id`, the gateway
-   calls `multiuser_profile_bind_approval_message`.
-4. The gateway adds ✅ / ❌ reactions to the approval prompt.
-5. The target user's reaction triggers `handle_reaction_event(event)`.
-6. The provider verifies the reacting `user_id` before approving or rejecting
-   the pending write.
-
-The provider cannot know the outbound Discord message ID before the gateway
-sends the approval prompt, so binding must happen after send.
-
-The binding tool accepts:
-
-```json
-{
-  "pending_id": "...",
-  "approval_message_id": "456",
-  "approval_channel_id": "789",
-  "approval_guild_id": "999"
-}
-```
-
-`approval_guild_id` is optional. Reaction matching is primarily based on
-`approval_message_id` and `approval_channel_id`.
-
-A Hermes gateway hook or adapter enhancement can forward reaction payloads with:
-
-```json
-{
-  "user_id": "123",
-  "message_id": "456",
-  "channel_id": "789",
-  "guild_id": "999",
-  "emoji": {"name": "✅"}
-}
-```
-
-The provider verifies that the reacting user is the target user or configured
-owner before approving or rejecting the pending write. Other users' reactions
-are ignored.
-
-### Other Adapters
-
-Other Hermes gateway platforms can be supported by mapping their runtime IDs
-into the same `namespace/entity_type/entity_id` format.
-
-## Owner CLI
-
-When active, Hermes can expose:
-
-```bash
-hermes multiuser-profiles status
-hermes multiuser-profiles pending
-hermes multiuser-profiles approve <id> --approver discord/user/<snowflake>
-hermes multiuser-profiles reject <id> --approver discord/user/<snowflake>
-hermes multiuser-profiles profile discord/user/<snowflake>
-```
+Keep transport-specific dependencies and contact permissions outside the core. Verify original author, channel, membership and source message before calling `stage`. Bind the exact sent message with `bind`. Pass authenticated reaction identity and matching scope/channel/message to `resolve`. Do not expose any of these methods as model tools. Unverified or missing identities fail closed. See the sibling `multiuser_discord` plugin for the first implementation.

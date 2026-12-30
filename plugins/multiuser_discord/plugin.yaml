@@ -1,0 +1,6 @@
+name: multiuser_discord
+version: 0.2.0
+kind: standalone
+description: Optional consent prompts for suggestions about another Discord member.
+provides_tools:
+  - multiuser_profile_suggest

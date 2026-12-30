@@ -1,27 +1,37 @@
 #!/usr/bin/env sh
 set -eu
-
-repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-source_dir="$repo_root/plugins/memory/multiuser-profiles"
-plugins_dir="${HERMES_PLUGINS_DIR:-$HOME/.hermes/plugins}"
-target_dir="$plugins_dir/memory/multiuser-profiles"
-
-if [ ! -d "$source_dir" ]; then
-  echo "Could not find provider source: $source_dir" >&2
-  exit 1
+umask 077
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+home=${HERMES_HOME:-$HOME/.hermes}
+plugins=${HERMES_PLUGINS_DIR:-$home/plugins}
+case "${1:-}" in
+    '') names=multiuser-profiles ;;
+    --discord) names='multiuser-profiles multiuser_discord' ;;
+    *) echo 'Usage: scripts/install.sh [--discord]' >&2; exit 2 ;;
+esac
+for name in $names; do
+    if [ -e "$plugins/$name" ] && [ "${FORCE:-0}" != 1 ]; then
+        echo "Existing $plugins/$name. Review changes before using FORCE=1." >&2
+        exit 1
+    fi
+done
+mkdir -p "$plugins"
+backup=$(mktemp -d "$plugins/.multiuser-backup.XXXXXXXX")
+for name in $names; do
+    src="$repo/plugins/$name"
+    if [ "$name" = multiuser-profiles ]; then src="$repo/plugins/memory/$name"; fi
+    tmp=$(mktemp -d "$plugins/.multiuser-stage.XXXXXXXX")
+    cp "$src"/*.py "$src"/plugin.yaml "$tmp/"
+    if [ -f "$src/README.md" ]; then cp "$src/README.md" "$tmp/"; fi
+    if [ -e "$plugins/$name" ]; then mv "$plugins/$name" "$backup/$name"; fi
+    if ! mv "$tmp" "$plugins/$name"; then
+        if [ -d "$backup/$name" ]; then mv "$backup/$name" "$plugins/$name"; fi
+        exit 1
+    fi
+    echo "Installed $plugins/$name"
+done
+rmdir "$backup" 2>/dev/null || echo "Previous plugin code: $backup"
+echo 'Select memory.provider: multiuser-profiles. Enable multiuser_discord separately if installed.'
+if [ "$plugins" = "$home/plugins" ] && command -v hermes >/dev/null; then
+    HERMES_HOME="$home" hermes multiuser-profiles status
 fi
-
-mkdir -p "$plugins_dir/memory"
-if [ -e "$target_dir" ] && [ "${FORCE:-0}" != "1" ]; then
-  echo "Target already exists: $target_dir" >&2
-  echo "Re-run with FORCE=1 to replace it." >&2
-  exit 1
-fi
-
-if [ -e "$target_dir" ]; then
-  rm -rf "$target_dir"
-fi
-cp -R "$source_dir" "$target_dir"
-
-echo "Installed multiuser-profiles to $target_dir"
-echo "Enable it with: hermes memory setup"
